@@ -76,8 +76,8 @@
       camera.aspect = aspect;
       if (aspect < 1) {
         // 手機直拿時拉遠鏡頭，確保三條軌道都看得到
-        camera.fov = 72;
-        camera.position.set(0, 4.8, 9.5);
+        camera.fov = 75;
+        camera.position.set(0, 5.5, 11.5);
       } else {
         // 電腦或手機橫拿
         camera.fov = 65;
@@ -142,6 +142,85 @@
     function playDiamondSound() {
       playSound(880, 'sine', 0.12, 0.18);
       setTimeout(() => playSound(1320, 'sine', 0.18, 0.18), 60);
+    }
+
+    // --- 內建 Synthwave 電子背景音樂生成器 ---
+    let bgmInterval = null;
+    let bgmStep = 0;
+
+    // 低音 Bass 循環
+    const bassLine = [110, 110, 130.81, 110, 98, 98, 123.47, 110];
+    // 高音合成器旋律（0 代表休止符）
+    const leadLine = [440, 0, 523.25, 0, 587.33, 523.25, 440, 392];
+
+    function startBGM() {
+      stopBGM(); // 確保不會重複疊加
+      bgmStep = 0;
+      const tempoMs = 180; // 節拍速度（數字越小越快）
+
+      bgmInterval = setInterval(() => {
+        if (!isPlaying) return;
+        const now = audioCtx.currentTime;
+
+        // 1. 低音 Bass（鋸齒波）
+        const bassFreq = bassLine[bgmStep % bassLine.length];
+        const bassOsc = audioCtx.createOscillator();
+        const bassGain = audioCtx.createGain();
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 400;
+
+        bassOsc.type = 'sawtooth';
+        bassOsc.frequency.setValueAtTime(bassFreq, now);
+        bassGain.gain.setValueAtTime(0.08, now);
+        bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+        bassOsc.connect(filter);
+        filter.connect(bassGain);
+        bassGain.connect(audioCtx.destination);
+        bassOsc.start(now);
+        bassOsc.stop(now + 0.16);
+
+        // 2. 高音主旋律
+        const leadFreq = leadLine[bgmStep % leadLine.length];
+        if (leadFreq > 0) {
+          const leadOsc = audioCtx.createOscillator();
+          const leadGain = audioCtx.createGain();
+          leadOsc.type = 'triangle';
+          leadOsc.frequency.setValueAtTime(leadFreq, now);
+          leadGain.gain.setValueAtTime(0.04, now);
+          leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+          leadOsc.connect(leadGain);
+          leadGain.connect(audioCtx.destination);
+          leadOsc.start(now);
+          leadOsc.stop(now + 0.14);
+        }
+
+        // 3. 底鼓（Kick）
+        if (bgmStep % 2 === 0) {
+          const kickOsc = audioCtx.createOscillator();
+          const kickGain = audioCtx.createGain();
+          kickOsc.frequency.setValueAtTime(140, now);
+          kickOsc.frequency.exponentialRampToValueAtTime(40, now + 0.1);
+          kickGain.gain.setValueAtTime(0.12, now);
+          kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+          kickOsc.connect(kickGain);
+          kickGain.connect(audioCtx.destination);
+          kickOsc.start(now);
+          kickOsc.stop(now + 0.12);
+        }
+
+        bgmStep++;
+      }, tempoMs);
+    }
+
+    function stopBGM() {
+      if (bgmInterval) {
+        clearInterval(bgmInterval);
+        bgmInterval = null;
+      }
     }
 
     // --- 6. 遊戲狀態變數 ---
@@ -294,6 +373,7 @@
           countdownEl.style.display = 'none';
           isCountingDown = false;
           isPlaying = true;
+          startBGM(); // 正式開始播放電子背景音樂
           lastTime = performance.now(); // 重置時間起點，避免第一幀暴衝
         }
       }, 1000);
@@ -301,6 +381,7 @@
 
     function gameOver() {
       isPlaying = false;
+      stopBGM(); // 結束時停止背景音樂
       playSound(120, 'sawtooth', 0.4, 0.25);
       titleEl.textContent = 'GAME OVER';
       descEl.innerHTML = `最終分數：<b>${Math.floor(score)}</b> ｜ 收集鑽石：<b>${collectedDiamonds}</b><br>最高速度：<b>${(speed / 0.4).toFixed(1)}x</b>`;
@@ -325,17 +406,17 @@
         player.rotation.z = (player.position.x - targetX) * 0.25;
 
         // 地板網格移動
-        grid.position.z = (grid.position.z + speed * delta) % 2;
+        grid.position.z = (grid.position.z + 0.15 * delta) % 2;
 
         // 分數增加與加速（你的自訂數值）
         score += 0.2 * delta;
         scoreEl.textContent = Math.floor(score);
-        speed = Math.min(1.1, 0.4 + score * 0.0005);
+        speed = 0.4 + score * 0.0005;
         speedDisplay.textContent = (speed / 0.4).toFixed(1);
 
         // 障礙物生成頻率隨速度變快
         spawnTimer += delta;
-        const spawnInterval = Math.max(15, Math.floor(50 - speed * 20));
+        const spawnInterval = Math.max(15, Math.floor(50 - speed * 25));
         if (spawnTimer > spawnInterval) {
           spawnObstacle();
           spawnTimer = 0;
@@ -356,7 +437,7 @@
           obs.position.z += speed * delta;
 
           const hitX = Math.abs(obs.position.x - player.position.x) < 1.1;
-          const hitZ = Math.abs(obs.position.z - player.position.z) < 1.1;
+          const hitZ = Math.abs(obs.position.z - player.position.z) < Math.max(1.1, speed * delta * 0.8);
           if (hitX && hitZ) {
             gameOver();
             break;
