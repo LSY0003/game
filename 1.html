@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <!-- 手機版必加：防止雙擊放大與畫面縮放 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>3D 霓虹三軌道閃避</title>
+  <style>
+    body {
+      margin: 0; overflow: hidden; background-color: #050510;
+      font-family: 'Segoe UI', sans-serif;
+      touch-action: none; /* 防止手機滑動時捲動網頁 */
+      user-select: none;  /* 防止長按選取文字 */
+      -webkit-user-select: none;
+    }
+    #ui {
+      position: absolute; top: 20px; left: 20px; color: #00f3ff;
+      font-size: 20px; font-weight: bold; text-shadow: 0 0 10px #00f3ff;
+      pointer-events: none; line-height: 1.5; z-index: 10;
+    }
+    #overlay {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      justify-content: center; align-items: center; background: rgba(5, 5, 16, 0.8);
+      color: white; text-align: center; padding: 20px; z-index: 20;
+    }
+    h1 { font-size: clamp(32px, 8vw, 48px); margin-bottom: 10px; color: #ff007f; text-shadow: 0 0 15px #ff007f; }
+    p { font-size: clamp(15px, 4vw, 18px); color: #ccc; margin-bottom: 30px; line-height: 1.6; }
+    button {
+      padding: 14px 36px; font-size: 20px; font-weight: bold;
+      color: #050510; background: #00f3ff; border: none; border-radius: 8px;
+      cursor: pointer; box-shadow: 0 0 15px #00f3ff; transition: 0.2s;
+    }
+    button:hover { transform: scale(1.05); background: #fff; }
+
+    /* 倒數三秒的大字樣式 */
+    #countdown {
+      position: absolute; inset: 0; display: none;
+      justify-content: center; align-items: center;
+      font-size: 110px; font-weight: bold; color: #00f3ff;
+      text-shadow: 0 0 30px #00f3ff, 0 0 60px #ff007f;
+      pointer-events: none; z-index: 15;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    分數: <span id="score">0</span><br>
+    鑽石: <span id="diamondCount" style="color: #ffe600; text-shadow: 0 0 10px #ffe600;">0</span><br>
+    速度: <span id="speedDisplay">1.0</span>x
+  </div>
+
+  <!-- 倒數顯示區 -->
+  <div id="countdown">3</div>
+
+  <div id="overlay">
+    <h1 id="title">NEON DODGER</h1>
+    <p id="desc">
+      電腦：<b>← / →</b> 或 <b>A / D</b> 換道<br>
+      手機：<b>點擊左右螢幕</b> 或 <b>左右滑動</b><br>
+      閃避障礙物，收集鑽石 (+50分)
+    </p>
+    <button id="startBtn">開始遊戲</button>
+  </div>
+
+  <!-- 引入 Three.js CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    // --- 1. 基本場景與手機直屏自適應鏡頭 ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050510);
+    scene.fog = new THREE.FogExp2(0x050510, 0.025);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 200);
+    function updateCamera() {
+      const aspect = window.innerWidth / window.innerHeight;
+      camera.aspect = aspect;
+      if (aspect < 1) {
+        // 手機直拿時拉遠鏡頭，確保三條軌道都看得到
+        camera.fov = 75;
+        camera.position.set(0, 5.5, 11.5);
+      } else {
+        // 電腦或手機橫拿
+        camera.fov = 65;
+        camera.position.set(0, 4.5, 8);
+      }
+      camera.lookAt(0, 0, -10);
+      camera.updateProjectionMatrix();
+    }
+    updateCamera();
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // 手機高解析度優化
+    document.body.appendChild(renderer.domElement);
+
+    // --- 2. 燈光 ---
+    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    const dirLight = new THREE.DirectionalLight(0x00f3ff, 1.2);
+    dirLight.position.set(0, 10, 5);
+    scene.add(dirLight);
+
+    // --- 3. 地板網格與三條軌道 ---
+    const grid = new THREE.GridHelper(60, 30, 0xff007f, 0x220044);
+    grid.position.y = -0.5;
+    scene.add(grid);
+
+    const lanes = [-3, 0, 3];
+    const laneMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff });
+    lanes.forEach(x => {
+      const lineGeo = new THREE.BoxGeometry(0.1, 0.05, 100);
+      const line = new THREE.Mesh(lineGeo, laneMat);
+      line.position.set(x, -0.48, -30);
+      scene.add(line);
+    });
+
+    // --- 4. 玩家角色 ---
+    const playerGeo = new THREE.BoxGeometry(1.2, 1.2, 1.2);
+    const playerMat = new THREE.MeshStandardMaterial({
+      color: 0x00f3ff, emissive: 0x005577, metalness: 0.6, roughness: 0.2
+    });
+    const player = new THREE.Mesh(playerGeo, playerMat);
+    player.position.set(0, 0.1, 0);
+    scene.add(player);
+
+    // --- 5. 內建電子音效產生器 (Web Audio API) ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    function playSound(freq, type, duration, volume = 0.15) {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playDiamondSound() {
+      playSound(880, 'sine', 0.12, 0.18);
+      setTimeout(() => playSound(1320, 'sine', 0.18, 0.18), 60);
+    }
+
+    // --- 6. 遊戲狀態變數 ---
+    let currentLane = 1; // 0:左, 1:中, 2:右
+    let obstacles = [];
+    let diamonds = [];
+    let isPlaying = false;
+    let isCountingDown = false;
+    let countdownTimer = null;
+    let score = 0;
+    let collectedDiamonds = 0;
+    let speed = 0.4;
+    let spawnTimer = 0;
+    let diamondTimer = 0;
+    let lastObsLane = -1;
+
+    const scoreEl = document.getElementById('score');
+    const diamondCountEl = document.getElementById('diamondCount');
+    const speedDisplay = document.getElementById('speedDisplay');
+    const overlay = document.getElementById('overlay');
+    const countdownEl = document.getElementById('countdown');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+
+    // 共用的換道函式
+    function moveLeft() {
+      if (isPlaying && currentLane > 0) {
+        currentLane--;
+        playSound(400, 'sine', 0.1);
+      }
+    }
+    function moveRight() {
+      if (isPlaying && currentLane < 2) {
+        currentLane++;
+        playSound(400, 'sine', 0.1);
+      }
+    }
+
+    // --- 7. 電腦鍵盤操作 ---
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        moveLeft();
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        moveRight();
+      }
+    });
+
+    // --- 7.5 手機觸控操作（支援「左右滑動」與「點擊左右半邊」） ---
+    let touchStartX = 0;
+    let touchHandled = false;
+
+    window.addEventListener('touchstart', (e) => {
+      if (!isPlaying) return;
+      touchStartX = e.touches[0].clientX;
+      touchHandled = false;
+    }, { passive: true });
+
+    window.addEventListener('touchmove', (e) => {
+      if (!isPlaying || touchHandled) return;
+      const diffX = e.touches[0].clientX - touchStartX;
+      if (Math.abs(diffX) > 35) { // 滑動超過 35px 觸發換道
+        if (diffX < 0) moveLeft();
+        else moveRight();
+        touchHandled = true;
+      }
+    }, { passive: true });
+
+    window.addEventListener('touchend', (e) => {
+      if (!isPlaying || touchHandled) return;
+      // 如果只是輕點螢幕（沒有滑動），就看點左半邊還是右半邊
+      const touchX = e.changedTouches[0].clientX;
+      if (touchX < window.innerWidth / 2) moveLeft();
+      else moveRight();
+    }, { passive: true });
+
+    // --- 8. 生成障礙物與鑽石 ---
+    const obsGeo = new THREE.BoxGeometry(1.6, 1.8, 1.6);
+    const obsMat = new THREE.MeshStandardMaterial({
+      color: 0xff007f, emissive: 0x550022, roughness: 0.3
+    });
+
+    function spawnObstacle() {
+      const laneIndex = Math.floor(Math.random() * 3);
+      lastObsLane = laneIndex;
+      const obs = new THREE.Mesh(obsGeo, obsMat);
+      obs.position.set(lanes[laneIndex], 0.4, -70);
+      scene.add(obs);
+      obstacles.push(obs);
+    }
+
+    const diamondGeo = new THREE.OctahedronGeometry(0.65, 0);
+    const diamondMat = new THREE.MeshStandardMaterial({
+      color: 0xffe600, emissive: 0xffaa00, emissiveIntensity: 0.6,
+      metalness: 0.8, roughness: 0.1
+    });
+
+    function spawnDiamond() {
+      const availableLanes = [0, 1, 2].filter(l => l !== lastObsLane);
+      const laneIndex = availableLanes[Math.floor(Math.random() * availableLanes.length)];
+
+      const diamond = new THREE.Mesh(diamondGeo, diamondMat);
+      diamond.position.set(lanes[laneIndex], 0.35, -70);
+      diamond.scale.set(0.85, 1.2, 0.85);
+      scene.add(diamond);
+      diamonds.push(diamond);
+    }
+
+    // --- 9. 開始（含 3 秒倒數）與結束邏輯 ---
+    function startGame() {
+      if (isCountingDown) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+
+      obstacles.forEach(obs => scene.remove(obs));
+      obstacles = [];
+      diamonds.forEach(d => scene.remove(d));
+      diamonds = [];
+      currentLane = 1;
+      player.position.x = lanes[1];
+      player.rotation.z = 0;
+      score = 0;
+      collectedDiamonds = 0;
+      speed = 0.4;
+      spawnTimer = 0;
+      diamondTimer = 0;
+      lastObsLane = -1;
+      scoreEl.textContent = '0';
+      diamondCountEl.textContent = '0';
+      speedDisplay.textContent = '1.0';
+      isPlaying = false;
+      isCountingDown = true;
+
+      overlay.style.display = 'none';
+      countdownEl.style.display = 'flex';
+
+      let count = 3;
+      countdownEl.textContent = count;
+      playSound(440, 'triangle', 0.15);
+
+      countdownTimer = setInterval(() => {
+        count--;
+        if (count > 0) {
+          countdownEl.textContent = count;
+          playSound(440, 'triangle', 0.15);
+        } else if (count === 0) {
+          countdownEl.textContent = 'GO!';
+          playSound(880, 'triangle', 0.25);
+        } else {
+          clearInterval(countdownTimer);
+          countdownEl.style.display = 'none';
+          isCountingDown = false;
+          isPlaying = true;
+        }
+      }, 1000);
+    }
+
+    function gameOver() {
+      isPlaying = false;
+      playSound(120, 'sawtooth', 0.4, 0.25);
+      titleEl.textContent = 'GAME OVER';
+      descEl.innerHTML = `最終分數：<b>${Math.floor(score)}</b> ｜ 收集鑽石：<b>${collectedDiamonds}</b><br>最高速度：<b>${(speed / 0.4).toFixed(1)}x</b>`;
+      startBtn.textContent = '再玩一次';
+      overlay.style.display = 'flex';
+    }
+
+    startBtn.addEventListener('click', startGame);
+
+    // --- 10. 動畫主迴圈 ---
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (isPlaying) {
+        const targetX = lanes[currentLane];
+        player.position.x += (targetX - player.position.x) * 0.2;
+        player.rotation.z = (player.position.x - targetX) * 0.25;
+
+        grid.position.z = (grid.position.z + speed) % 2;
+
+        score += 0.2;
+        scoreEl.textContent = Math.floor(score);
+        speed = Math.min(1.1, 0.4 + score * 0.0005);
+        speedDisplay.textContent = (speed / 0.4).toFixed(1);
+
+        // 障礙物生成頻率隨速度變快
+        spawnTimer++;
+        const spawnInterval = Math.max(15, Math.floor(50 - speed * 20));
+        if (spawnTimer > spawnInterval) {
+          spawnObstacle();
+          spawnTimer = 0;
+        }
+
+        // 隨機生成鑽石
+        diamondTimer++;
+        if (diamondTimer > 65) {
+          if (Math.random() < 0.65) {
+            spawnDiamond();
+          }
+          diamondTimer = 0;
+        }
+
+        // 移動障礙物與碰撞偵測
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const obs = obstacles[i];
+          obs.position.z += speed;
+
+          const hitX = Math.abs(obs.position.x - player.position.x) < 1.1;
+          const hitZ = Math.abs(obs.position.z - player.position.z) < 1.1;
+          if (hitX && hitZ) {
+            gameOver();
+            break;
+          }
+
+          if (obs.position.z > 10) {
+            scene.remove(obs);
+            obstacles.splice(i, 1);
+          }
+        }
+
+        // 移動鑽石、自轉特效與收集偵測
+        for (let i = diamonds.length - 1; i >= 0; i--) {
+          const d = diamonds[i];
+          d.position.z += speed;
+          d.rotation.y += 0.06;
+
+          const collectX = Math.abs(d.position.x - player.position.x) < 1.2;
+          const collectZ = Math.abs(d.position.z - player.position.z) < 1.2;
+          if (collectX && collectZ) {
+            collectedDiamonds++;
+            score += 50;
+            diamondCountEl.textContent = collectedDiamonds;
+            scoreEl.textContent = Math.floor(score);
+            playDiamondSound();
+            scene.remove(d);
+            diamonds.splice(i, 1);
+            continue;
+          }
+
+          if (d.position.z > 10) {
+            scene.remove(d);
+            diamonds.splice(i, 1);
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      updateCamera();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
