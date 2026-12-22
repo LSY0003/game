@@ -18,6 +18,28 @@
       font-size: 20px; font-weight: bold; text-shadow: 0 0 10px #00f3ff;
       pointer-events: none; line-height: 1.5; z-index: 10;
     }
+    /* 右上角音效開關與音量拉桿區塊 */
+    #volumeBox {
+      position: absolute; top: 20px; right: 20px; z-index: 30;
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(5, 5, 16, 0.7);
+      padding: 8px 12px; border-radius: 10px;
+      border: 1px solid rgba(0, 243, 255, 0.5);
+      box-shadow: 0 0 10px rgba(0, 243, 255, 0.25);
+      color: #00f3ff; font-size: 14px; font-weight: bold;
+    }
+    #sfxToggleBtn {
+      padding: 4px 10px; font-size: 13px; font-weight: bold;
+      color: #050510; background: #00f3ff; border: none; border-radius: 6px;
+      cursor: pointer; box-shadow: 0 0 8px rgba(0, 243, 255, 0.4);
+      transition: 0.2s;
+    }
+    #sfxToggleBtn.off {
+      background: #444; color: #ccc; box-shadow: none;
+    }
+    #bgmVolume {
+      width: 90px; accent-color: #00f3ff; cursor: pointer;
+    }
     #overlay {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       justify-content: center; align-items: center; background: rgba(5, 5, 16, 0.8);
@@ -25,12 +47,12 @@
     }
     h1 { font-size: clamp(32px, 8vw, 48px); margin-bottom: 10px; color: #ff007f; text-shadow: 0 0 15px #ff007f; }
     p { font-size: clamp(15px, 4vw, 18px); color: #ccc; margin-bottom: 30px; line-height: 1.6; }
-    button {
+    #startBtn {
       padding: 14px 36px; font-size: 20px; font-weight: bold;
       color: #050510; background: #00f3ff; border: none; border-radius: 8px;
       cursor: pointer; box-shadow: 0 0 15px #00f3ff; transition: 0.2s;
     }
-    button:hover { transform: scale(1.05); background: #fff; }
+    #startBtn:hover { transform: scale(1.05); background: #fff; }
 
     /* 倒數三秒的大字樣式 */
     #countdown {
@@ -47,6 +69,14 @@
     分數: <span id="score">0</span><br>
     鑽石: <span id="diamondCount" style="color: #ffe600; text-shadow: 0 0 10px #ffe600;">0</span><br>
     速度: <span id="speedDisplay">1.0</span>x
+  </div>
+
+  <!-- 右上角音效開關與背景音樂音量滑桿 -->
+  <div id="volumeBox">
+    <button id="sfxToggleBtn">音效: 開</button>
+    <span>音樂</span>
+    <input type="range" id="bgmVolume" min="0" max="1" step="0.05" value="0.5">
+    <span id="volText">50%</span>
   </div>
 
   <!-- 倒數顯示區 -->
@@ -122,10 +152,54 @@
     player.position.set(0, 0.1, 0);
     scene.add(player);
 
-    // --- 5. 內建電子音效產生器 (Web Audio API) ---
+    // --- 5. 內建電子音效產生器 (Web Audio API) 與音量/音效開關 ---
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
+    // 音效開關狀態
+    let sfxEnabled = true;
+    const sfxToggleBtn = document.getElementById('sfxToggleBtn');
+    sfxToggleBtn.addEventListener('click', () => {
+      sfxEnabled = !sfxEnabled;
+      if (sfxEnabled) {
+        sfxToggleBtn.textContent = '音效: 開';
+        sfxToggleBtn.classList.remove('off');
+      } else {
+        sfxToggleBtn.textContent = '音效: 關';
+        sfxToggleBtn.classList.add('off');
+      }
+      sfxToggleBtn.blur(); // 點完取消焦點，避免影響鍵盤操作
+    });
+
+    // BGM 專用總音量節點（統一控制所有背景音樂樂器）
+    const bgmMasterGain = audioCtx.createGain();
+    bgmMasterGain.gain.value = 1.0;
+    bgmMasterGain.connect(audioCtx.destination);
+
+    const bgmVolumeSlider = document.getElementById('bgmVolume');
+    const volText = document.getElementById('volText');
+
+    function updateBgmVolume() {
+      const v = parseFloat(bgmVolumeSlider.value);
+      bgmMasterGain.gain.value = v * 2.0; // 拉到 100% 時有雙倍放大倍率
+      volText.textContent = Math.round(v * 100) + '%';
+    }
+    updateBgmVolume();
+
+    bgmVolumeSlider.addEventListener('input', updateBgmVolume);
+
+    // 調完音量放開滑鼠或手指後，自動取消滑桿焦點，避免按 ← / → 換道時誤調音量
+    bgmVolumeSlider.addEventListener('change', () => bgmVolumeSlider.blur());
+    bgmVolumeSlider.addEventListener('mouseup', () => bgmVolumeSlider.blur());
+    bgmVolumeSlider.addEventListener('touchend', () => bgmVolumeSlider.blur());
+
+    // 防止手指拉滑桿或點音效按鈕時誤觸遊戲換道
+    const volumeBox = document.getElementById('volumeBox');
+    volumeBox.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    volumeBox.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
+    volumeBox.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+
     function playSound(freq, type, duration, volume = 0.15) {
+      if (!sfxEnabled) return; // 如果音效關閉，直接跳過不播
       if (audioCtx.state === 'suspended') audioCtx.resume();
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -140,6 +214,7 @@
     }
 
     function playDiamondSound() {
+      if (!sfxEnabled) return;
       playSound(880, 'sine', 0.12, 0.18);
       setTimeout(() => playSound(1320, 'sine', 0.18, 0.18), 60);
     }
@@ -172,12 +247,12 @@
 
         bassOsc.type = 'sawtooth';
         bassOsc.frequency.setValueAtTime(bassFreq, now);
-        bassGain.gain.setValueAtTime(0.08, now);
+        bassGain.gain.setValueAtTime(0.16, now);
         bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
 
         bassOsc.connect(filter);
         filter.connect(bassGain);
-        bassGain.connect(audioCtx.destination);
+        bassGain.connect(bgmMasterGain);
         bassOsc.start(now);
         bassOsc.stop(now + 0.16);
 
@@ -188,11 +263,11 @@
           const leadGain = audioCtx.createGain();
           leadOsc.type = 'triangle';
           leadOsc.frequency.setValueAtTime(leadFreq, now);
-          leadGain.gain.setValueAtTime(0.04, now);
+          leadGain.gain.setValueAtTime(0.1, now);
           leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
 
           leadOsc.connect(leadGain);
-          leadGain.connect(audioCtx.destination);
+          leadGain.connect(bgmMasterGain);
           leadOsc.start(now);
           leadOsc.stop(now + 0.14);
         }
@@ -203,11 +278,11 @@
           const kickGain = audioCtx.createGain();
           kickOsc.frequency.setValueAtTime(140, now);
           kickOsc.frequency.exponentialRampToValueAtTime(40, now + 0.1);
-          kickGain.gain.setValueAtTime(0.12, now);
+          kickGain.gain.setValueAtTime(0.24, now);
           kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
 
           kickOsc.connect(kickGain);
-          kickGain.connect(audioCtx.destination);
+          kickGain.connect(bgmMasterGain);
           kickOsc.start(now);
           kickOsc.stop(now + 0.12);
         }
@@ -263,6 +338,11 @@
 
     // --- 7. 電腦鍵盤操作 ---
     window.addEventListener('keydown', (e) => {
+      // 如果按下方向鍵且目前停在音量滑桿上，阻止瀏覽器調整音量並取消滑桿焦點
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && document.activeElement === bgmVolumeSlider) {
+        e.preventDefault();
+        bgmVolumeSlider.blur();
+      }
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         moveLeft();
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
@@ -333,6 +413,7 @@
     function startGame() {
       if (isCountingDown) return;
       if (audioCtx.state === 'suspended') audioCtx.resume();
+      bgmVolumeSlider.blur(); // 開始遊戲時也確保取消滑桿焦點
 
       obstacles.forEach(obs => scene.remove(obs));
       obstacles = [];
