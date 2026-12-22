@@ -157,6 +157,7 @@
     let spawnTimer = 0;
     let diamondTimer = 0;
     let lastObsLane = -1;
+    let lastTime = 0; // 用於跨裝置時間同步 (deltaTime)
 
     const scoreEl = document.getElementById('score');
     const diamondCountEl = document.getElementById('diamondCount');
@@ -212,7 +213,6 @@
 
     window.addEventListener('touchend', (e) => {
       if (!isPlaying || touchHandled) return;
-      // 如果只是輕點螢幕（沒有滑動），就看點左半邊還是右半邊
       const touchX = e.changedTouches[0].clientX;
       if (touchX < window.innerWidth / 2) moveLeft();
       else moveRight();
@@ -294,6 +294,7 @@
           countdownEl.style.display = 'none';
           isCountingDown = false;
           isPlaying = true;
+          lastTime = performance.now(); // 重置時間起點，避免第一幀暴衝
         }
       }, 1000);
     }
@@ -309,24 +310,31 @@
 
     startBtn.addEventListener('click', startGame);
 
-    // --- 10. 動畫主迴圈 ---
-    function animate() {
+    // --- 10. 動畫主迴圈（含 deltaTime 跨裝置同步） ---
+    function animate(time) {
       requestAnimationFrame(animate);
 
+      if (!lastTime) lastTime = time;
+      const delta = Math.min((time - lastTime) / 16.67, 3); // 以 60Hz (16.67ms) 為基準倍率
+      lastTime = time;
+
       if (isPlaying) {
+        // 玩家平滑換道 + 傾斜特效
         const targetX = lanes[currentLane];
-        player.position.x += (targetX - player.position.x) * 0.2;
+        player.position.x += (targetX - player.position.x) * (1 - Math.pow(0.8, delta));
         player.rotation.z = (player.position.x - targetX) * 0.25;
 
-        grid.position.z = (grid.position.z + speed) % 2;
+        // 地板網格移動
+        grid.position.z = (grid.position.z + speed * delta) % 2;
 
-        score += 0.2;
+        // 分數增加與加速（你的自訂數值）
+        score += 0.2 * delta;
         scoreEl.textContent = Math.floor(score);
         speed = Math.min(1.1, 0.4 + score * 0.0005);
         speedDisplay.textContent = (speed / 0.4).toFixed(1);
 
         // 障礙物生成頻率隨速度變快
-        spawnTimer++;
+        spawnTimer += delta;
         const spawnInterval = Math.max(15, Math.floor(50 - speed * 20));
         if (spawnTimer > spawnInterval) {
           spawnObstacle();
@@ -334,7 +342,7 @@
         }
 
         // 隨機生成鑽石
-        diamondTimer++;
+        diamondTimer += delta;
         if (diamondTimer > 65) {
           if (Math.random() < 0.65) {
             spawnDiamond();
@@ -345,7 +353,7 @@
         // 移動障礙物與碰撞偵測
         for (let i = obstacles.length - 1; i >= 0; i--) {
           const obs = obstacles[i];
-          obs.position.z += speed;
+          obs.position.z += speed * delta;
 
           const hitX = Math.abs(obs.position.x - player.position.x) < 1.1;
           const hitZ = Math.abs(obs.position.z - player.position.z) < 1.1;
@@ -363,8 +371,8 @@
         // 移動鑽石、自轉特效與收集偵測
         for (let i = diamonds.length - 1; i >= 0; i--) {
           const d = diamonds[i];
-          d.position.z += speed;
-          d.rotation.y += 0.06;
+          d.position.z += speed * delta;
+          d.rotation.y += 0.06 * delta;
 
           const collectX = Math.abs(d.position.x - player.position.x) < 1.2;
           const collectZ = Math.abs(d.position.z - player.position.z) < 1.2;
@@ -394,7 +402,7 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    animate();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
